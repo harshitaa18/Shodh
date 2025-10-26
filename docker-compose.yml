@@ -1,0 +1,78 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: contest-db
+    environment:
+      POSTGRES_DB: contestdb
+      POSTGRES_USER: contestuser
+      POSTGRES_PASSWORD: contestpass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - contest-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contestuser -d contestdb"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Build the judge image first
+  judge:
+    build:
+      context: ./backend/src/main/resources/docker/judge
+      dockerfile: Dockerfile
+    image: contest-judge-java
+    container_name: contest-judge-builder
+    command: echo "Judge image built successfully"
+    networks:
+      - contest-network
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: contest-backend
+    ports:
+      - "8080:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/contestdb
+      SPRING_DATASOURCE_USERNAME: contestuser
+      SPRING_DATASOURCE_PASSWORD: contestpass
+      DOCKER_HOST: unix:///var/run/docker.sock
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./backend/temp:/tmp/submissions
+    depends_on:
+      postgres:
+        condition: service_healthy
+      judge:
+        condition: service_completed_successfully
+    networks:
+      - contest-network
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: contest-frontend
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8080/api
+    depends_on:
+      - backend
+    networks:
+      - contest-network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+
+networks:
+  contest-network:
+    driver: bridge
